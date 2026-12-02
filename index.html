@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Quản lý Điểm dừng Tuyến 163 Hà Nội</title>
+    <!-- Leaflet CSS nội bộ -->
+    <link rel="stylesheet" href="./leaflet/leaflet.css" />
+    <!-- Thêm cấu hình PWA cho iOS -->
+    <link rel="manifest" href="./manifest.json">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="Tuyến 163">
+    <style>
+        /* Kiểu dáng cho icon mũi tên GPS */
+        .gps-arrow-icon {
+            background: #0066cc;
+            border: 2px solid white;
+            border-radius: 50% 50% 50% 0; /* Bo tròn tạo hình giọt nước/mũi tên hướng lên */
+            box-shadow: 0 2px 5px rgba(0,0,0,0.3);
+            transform: rotate(45deg); /* Xoay hướng cơ bản */
+        }
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; margin: 0; padding: 0; background: #f0f2f5; color: #333; }
+        header { background: #0066cc; color: white; padding: 10px 15px; text-align: center; font-size: 18px; font-weight: bold; position: sticky; top: 0; z-index: 1000; }
+        .container { padding: 10px; max-width: 600px; margin: auto; }
+        .tab-bar { display: flex; margin-bottom: 10px; background: #ddd; border-radius: 8px; overflow: hidden; }
+        .tab-btn { flex: 1; padding: 10px; text-align: center; border: none; background: #e0e0e0; font-weight: bold; font-size: 15px; cursor: pointer; }
+        .tab-btn.active { background: #0066cc; color: white; }
+        #map { height: 280px; width: 100%; border-radius: 8px; margin-bottom: 10px; border: 1px solid #ccc; background: #e5e3df; }
+        .controls { display: flex; gap: 5px; margin-bottom: 10px; flex-wrap: wrap; }
+        button, .btn { padding: 8px 12px; border: none; border-radius: 6px; font-size: 14px; font-weight: bold; cursor: pointer; background: #28a745; color: white; flex: 1; text-align: center; }
+        button.secondary { background: #ffc107; color: #000; }
+        button.danger { background: #dc3545; }
+        button.info { background: #17a2b8; }
+        button.purple { background: #6f42c1; }
+        .search-box { margin-bottom: 10px; }
+        .stop-list { list-style: none; padding: 0; margin: 0; }
+        .stop-item { background: white; padding: 10px; margin-bottom: 8px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); display: flex; flex-direction: column; gap: 5px; border-left: 5px solid #0066cc; }
+        .stop-item.terminal { border-left-color: #dc3545; background: #fff8f8; }
+        .stop-header { display: flex; justify-content: space-between; align-items: center; font-weight: bold; }
+        .stop-actions { display: flex; gap: 5px; margin-top: 5px; flex-wrap: wrap; }
+        .stop-actions button { padding: 5px 8px; font-size: 12px; }
+        input[type="text"], input[type="number"] { width: 100%; padding: 6px; box-sizing: border-box; border: 1px solid #ccc; border-radius: 4px; font-size: 14px; }
+        .coords { font-size: 12px; color: #666; }
+        .distance-info { font-size: 12px; color: #0066cc; font-weight: bold; background: #e6f2ff; padding: 3px 6px; border-radius: 4px; display: inline-block; }
+        .status-bar { background: #333; color: #fff; padding: 8px 10px; font-size: 13px; border-radius: 4px; margin-bottom: 10px; text-align: center; line-height: 1.4; }
+        .total-distance-box { background: #e8f5e9; color: #2e7d32; padding: 10px; border-radius: 8px; font-weight: bold; text-align: center; margin-bottom: 10px; border: 1px solid #c8e6c9; }
+    </style>
+</head>
+<body>
+
+<header>Quản lý Điểm dừng Tuyến 163 Hà Nội</header>
+
+<div class="container">
+    <div class="tab-bar">
+        <button class="tab-btn active" onclick="switchDirection('di')">Chiều Đi</button>
+        <button class="tab-btn" onclick="switchDirection('ve')">Chiều Về</button>
+    </div>
+
+    <div id="status" class="status-bar">GPS: Đang tắt / Chưa định vị</div>
+    <div id="total-distance" class="total-distance-box">🛣 Tổng độ dài toàn tuyến: Đang tính...</div>
+
+    <div id="map"></div>
+
+    <div class="search-box">
+        <input type="text" id="searchInput" placeholder="🔍 Tìm kiếm nhanh tên điểm dừng..." oninput="renderStops()">
+    </div>
+
+    <div class="controls">
+        <button onclick="toggleGPSTracking()" id="gps-btn" class="info">Bật theo dõi GPS</button>
+        <button onclick="addNewStop()">+ Thêm điểm</button>
+        <button class="secondary" onclick="saveData()">Lưu lại</button>
+    </div>
+    <div class="controls">
+        <button class="purple" onclick="exportJSONFile()">📤 Xuất file JSON</button>
+        <button class="info" onclick="document.getElementById('importFile').click()">📥 Nhập file JSON</button>
+        <input type="file" id="importFile" style="display: none" accept=".json" onchange="importJSONFile(event)">
+    </div>
+
+    <ul id="stops-list" class="stop-list"></ul>
+</div>
+
+<!-- Leaflet JS nội bộ -->
+<script src="./leaflet/leaflet.js"></script>
+<script>
+    // Dữ liệu nhúng cố định bên trong code
+    const embeddedBusData = {
+        "di": [{"name":"BX Yên Nghĩa","lat":20.9499398,"lng":105.7470843},{"name":"Thôn Do Lộ – Yên Nghĩa – QL6","lat":20.9454738,"lng":105.7427841},{"name":"Đê Yên Nghĩa – QL6","lat":20.9416365,"lng":105.7369747},{"name":"Cầu Mai Lĩnh","lat":20.9385006,"lng":105.7306902},{"name":"Trạm xăng Mai Lĩnh – QL6","lat":20.9349992,"lng":105.7236914},{"name":"Nhà thờ Phượng Bãi – QL6","lat":20.9329909,"lng":105.7204712},{"name":"Kho công ty TTI – Phượng Bãi","lat":20.9345765,"lng":105.7149588},{"name":"Trường Đại học Sư phạm TDTT Hà Nội","lat":20.9364679,"lng":105.7122307},{"name":"Thôn Phượng Đồng – Phụng Châu","lat":20.9406443,"lng":105.7086042},{"name":"Trạm Y tế – Phụng Châu","lat":20.9470446,"lng":105.707513},{"name":"Trường THCS Phụng Châu","lat":20.9485743,"lng":105.7039942},{"name":"Xóm San – Phụng Châu","lat":20.9462996,"lng":105.6982773},{"name":"Doanh trại QĐND Việt Nam – Long Châu – Phụng Châu","lat":20.9416083,"lng":105.6961391},{"name":"Chùa Vô Vi","lat":20.9420164,"lng":105.6927682},{"name":"Đê Mới – Tiên Phương","lat":20.9420563,"lng":105.68933},{"name":"UBND Xã Tiên Phương – ĐT419","lat":20.9420187,"lng":105.6846502},{"name":"Trường TH Tiên Phương – Tiên Lữ – ĐT419","lat":20.944938,"lng":105.6823741},{"name":"Chùa Trăm Gian","lat":20.9489578,"lng":105.6813421},{"name":"Chùa Đọ","lat":20.9562112,"lng":105.6788016},{"name":"Trường THPT Cao Bá Quát – Tân Hòa – ĐT419","lat":20.9586136,"lng":105.6799313},{"name":"Thị Ngoại – Tân Hòa – ĐT419","lat":20.9645741,"lng":105.6784086},{"name":"Ngã ba Chợ So – ĐT419","lat":20.9690075,"lng":105.6801225},{"name":"Cổng làng So – ĐT419","lat":20.9730284,"lng":105.6781259},{"name":"Trường THCS Cộng Hòa – ĐT419","lat":20.9769799,"lng":105.6750296},{"name":"Thôn Đồng Lư – Đồng Quang – ĐT419","lat":20.9804797,"lng":105.6678757},{"name":"Trường Phổ thông Nguyễn Trực","lat":20.9775353,"lng":105.6632729},{"name":"Điếm canh đê số 9 – Đồng Quang – ĐT419","lat":20.9776814,"lng":105.6556109},{"name":"Điếm canh đê số 8 – Đồng Quang – ĐT419","lat":20.9820512,"lng":105.6502505},{"name":"Trường THPT Quốc Oai – ĐT419","lat":20.9913447,"lng":105.6434923},{"name":"Nhà máy nước Quốc Oai – ĐT421B","lat":20.9929188,"lng":105.6435722},{"name":"Trường THCS Thị trấn Quốc Oai – ĐT421B","lat":20.9954496,"lng":105.6456316},{"name":"Thôn Hoa Vôi – ĐT421B","lat":20.9990358,"lng":105.6471186},{"name":"KĐT CEO Quốc Oai – ĐT421B","lat":21.0143866,"lng":105.6493892},{"name":"Ban Chỉ huy Quân sự xã Quốc Oai – ĐT421B","lat":21.0173654,"lng":105.6482686},{"name":"Khu di tích Chùa Thầy","lat":21.0236735,"lng":105.6464592},{"name":"HTX Nông nghiệp Thụy Khuê – ĐT421B","lat":21.0260197,"lng":105.6457386},{"name":"Nghĩa trang thôn Phúc Đức – ĐT421B","lat":21.0327167,"lng":105.6445151},{"name":"Thôn Phúc Đức – ĐT422","lat":21.0359922,"lng":105.6488346},{"name":"Trường Mầm non Sài Sơn C – ĐT422","lat":21.0365302,"lng":105.6532291},{"name":"Cổng làng Trại Đường Cối – ĐT422","lat":21.0394758,"lng":105.6554124},{"name":"Thôn 1 Cát Quế – ĐT422","lat":21.0468332,"lng":105.6739809},{"name":"Trường THPT Vạn Xuân – ĐT422","lat":21.0468629,"lng":105.6781292},{"name":"Trạm điều khiển vệ tinh Quế Dương – ĐT422","lat":21.0469809,"lng":105.6899796},{"name":"Cây xăng Sơn Đồng – ĐT422","lat":21.0465265,"lng":105.6954907},{"name":"Thôn Rảnh – Sơn Đồng – ĐT422","lat":21.0471868,"lng":105.6988249},{"name":"Trạm Y tế – Sơn Đồng – ĐT422","lat":21.0474434,"lng":105.7021532},{"name":"Trường THPT Hoài Đức A – ĐT422","lat":21.0499884,"lng":105.7040478},{"name":"Trung tâm GDNN – GDTX Hoài Đức – ĐT422","lat":21.0537839,"lng":105.7049067},{"name":"Điểm Y tế Đức Giang – ĐT422","lat":21.0585004,"lng":105.7059631},{"name":"Trường THCS Đức Giang – ĐT422","lat":21.062285,"lng":105.7065558},{"name":"UBND xã Hoài Đức – ĐT422","lat":21.0651569,"lng":105.707507},{"name":"BX Hoài Đức – QL32","lat":21.0693472,"lng":105.7086182},{"name":"Lối rẽ HV Khoa học Quân sự – QL32","lat":21.0663548,"lng":105.714026},{"name":"KĐT Kim Chung – QL32","lat":21.0646178,"lng":105.7171355},{"name":"ĐH Thành Đô – QL32","lat":21.0612684,"lng":105.7224519},{"name":"Gaz Hà Nội – QL32","lat":21.0579772,"lng":105.727209},{"name":"Phố Nhổn – QL32","lat":21.0544753,"lng":105.7323262},{"name":"Ga Nhổn – QL32","lat":21.0526285,"lng":105.7349542},{"name":"Điểm trung chuyển Nhổn","lat":21.0513671,"lng":105.7371482}],
+        "ve": [{"name":"Điểm trung chuyển Nhổn","lat":21.0513671,"lng":105.7371482},{"name":"Ga Nhổn – QL32","lat":21.0527989,"lng":105.7351802},{"name":"Phố Nhổn – QL32","lat":21.0548589,"lng":105.7321571},{"name":"Gaz Hà Nội – QL32","lat":21.0580442,"lng":105.7274127},{"name":"ĐH Thành Đô – QL32","lat":21.0621409,"lng":105.7214907},{"name":"KĐT Kim Chung – QL32","lat":21.0652583,"lng":105.7163422},{"name":"Lối rẽ HV Khoa học Quân sự – QL32","lat":21.0667107,"lng":105.7137224},{"name":"Khu 6 TT Trạm Trôi – ĐT422","lat":21.067467,"lng":105.7074087},{"name":"UBND xã Hoài Đức – ĐT422","lat":21.0655628,"lng":105.7075415},{"name":"Trường THCS Đức Giang – ĐT422","lat":21.0625918,"lng":105.7066442},{"name":"Điểm Y tế Đức Giang – ĐT422","lat":21.0588641,"lng":105.7059831},{"name":"Trường Mầm non Đức Giang A – ĐT422","lat":21.0546634,"lng":105.7051398},{"name":"Trường THPT Hoài Đức A – ĐT422","lat":21.0498152,"lng":105.7040398},{"name":"Trạm Y tế – Sơn Đồng – ĐT422","lat":21.0473798,"lng":105.7025372},{"name":"Thôn Rảnh – Sơn Đồng – ĐT422","lat":21.0470512,"lng":105.6982524},{"name":"Thôn Đình – Sơn Đồng – ĐT422","lat":21.0466046,"lng":105.696264},{"name":"Trạm điều khiển vệ tinh Quế Dương – ĐT422","lat":21.0469804,"lng":105.6902717},{"name":"Trường THPT Vạn Xuân – ĐT422","lat":21.0468572,"lng":105.6787065},{"name":"Thôn 1 Cát Quế – ĐT422","lat":21.0468307,"lng":105.6741679},{"name":"Cổng làng Trại Đường Cối – ĐT422","lat":21.0396113,"lng":105.6560655},{"name":"Trường Mầm non Sài Sơn C – ĐT422","lat":21.0365894,"lng":105.653722},{"name":"Thôn Phúc Đức – ĐT422","lat":21.0359609,"lng":105.6485521},{"name":"Nghĩa trang thôn Phúc Đức – ĐT421B","lat":21.0324573,"lng":105.6445733},{"name":"Xóm 1 Thụy Khuê – ĐT421B","lat":21.0279846,"lng":105.6452384},{"name":"HTX Nông nghiệp Thụy Khuê – ĐT421B","lat":21.0262711,"lng":105.645691},{"name":"Khu di tích Chùa Thầy","lat":21.0223399,"lng":105.6462869},{"name":"Ban Chỉ huy Quân sự xã Quốc Oai – ĐT421B","lat":21.0172884,"lng":105.6483211},{"name":"KĐT CEO Quốc Oai – ĐT421B","lat":21.0143005,"lng":105.6494153},{"name":"Thôn Hoa Vôi – ĐT421B","lat":20.9987503,"lng":105.6469851},{"name":"Trường THCS Thị trấn Quốc Oai – ĐT421B","lat":20.9956192,"lng":105.6455532},{"name":"UBND Thị trấn Quốc Oai – ĐT421B","lat":20.9927461,"lng":105.6433467},{"name":"Trường THPT Quốc Oai – ĐT419","lat":20.9911815,"lng":105.6439133},{"name":"Cổng làng Yên Nội – ĐT419","lat":20.9829163,"lng":105.6489101},{"name":"Điếm canh đê số 9 – Đồng Quang – ĐT419","lat":20.9779062,"lng":105.6549214},{"name":"Trường Phổ thông Nguyễn Trực","lat":20.9776124,"lng":105.6636512},{"name":"Thôn Đồng Lư – Đồng Quang – ĐT419","lat":20.9804047,"lng":105.6676992},{"name":"Trường THCS Cộng Hòa – ĐT419","lat":20.9767481,"lng":105.6754948},{"name":"Cổng làng So – ĐT419","lat":20.9733336,"lng":105.6779726},{"name":"Ngã ba Chợ So – ĐT419","lat":20.9689237,"lng":105.6801026},{"name":"Thị Ngoại – Tân Hòa – ĐT419","lat":20.9645929,"lng":105.6782254},{"name":"Trường THPT Cao Bá Quát – Tân Hòa – ĐT419","lat":20.9590921,"lng":105.6797488},{"name":"Chùa Đọ","lat":20.9558993,"lng":105.6787838},{"name":"Chùa Trăm Gian","lat":20.9490438,"lng":105.681356},{"name":"Trường TH Tiên Phương – Tiên Lữ – ĐT419","lat":20.9447439,"lng":105.6825647},{"name":"UBND Xã Tiên Phương – ĐT419","lat":20.9421062,"lng":105.6842044},{"name":"Đê Mới – Tiên Phương","lat":20.9420412,"lng":105.6891386},{"name":"Chùa Vô Vi","lat":20.9420711,"lng":105.6935298},{"name":"Doanh trại QĐND Việt Nam – Long Châu – Phụng Châu","lat":20.941691,"lng":105.6962446},{"name":"Xóm San – Phụng Châu","lat":20.9458196,"lng":105.6980106},{"name":"Trường THCS Phụng Châu","lat":20.9485743,"lng":105.7039942},{"name":"UBND Xã Phụng Châu","lat":20.9475712,"lng":105.7073631},{"name":"Thôn Phượng Đồng – Phụng Châu","lat":20.9413692,"lng":105.7084373},{"name":"Trường Đại học Sư phạm TDTT Hà Nội","lat":20.9364679,"lng":105.7122307},{"name":"Kho công ty TTI – Phượng Bãi","lat":20.934545,"lng":105.71505},{"name":"Nhà thờ Phượng Bãi – QL6","lat":20.9331982,"lng":105.7207824},{"name":"Trạm xăng Mai Lĩnh – QL6","lat":20.9346066,"lng":105.7229779},{"name":"Cầu Mai Lĩnh","lat":20.9381103,"lng":105.7299706},{"name":"Đê Yên Nghĩa – QL6","lat":20.9420722,"lng":105.7377198},{"name":"Thôn Do Lộ – Yên Nghĩa – QL6","lat":20.9448524,"lng":105.7419485},{"name":"BX Yên Nghĩa","lat":20.9499398,"lng":105.7470843}]
+    };
+
+    let busData = JSON.parse(localStorage.getItem('bus_163_data_v6')) || embeddedBusData;
+    let savedRoutes = JSON.parse(localStorage.getItem('bus_163_routes_v6')) || { di: null, ve: null };
+
+    let currentDir = 'di';
+    let map, markers = [], routePolyline = null, userMarker = null, watchId = null, isTracking = false;
+
+    function initMap() {
+        map = L.map('map').setView([20.965, 105.750], 12);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            maxZoom: 19,
+            attribution: '© OpenStreetMap'
+        }).addTo(map);
+        renderStops();
+    }
+
+    function switchDirection(dir) {
+        currentDir = dir;
+        document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('active'));
+        event.target.classList.add('active');
+        document.getElementById('searchInput').value = '';
+        autoFetchRoute();
+    }
+
+    function calculateDistance(lat1, lon1, lat2, lon2) {
+        let R = 6371e3;
+        let φ1 = lat1 * Math.PI/180;
+        let φ2 = lat2 * Math.PI/180;
+        let Δφ = (lat2-lat1) * Math.PI/180;
+        let Δλ = (lon2-lon1) * Math.PI/180;
+        let a = Math.sin(Δφ/2) * Math.sin(Δφ/2) + Math.cos(φ1) * Math.cos(φ2) * Math.sin(Δλ/2) * Math.sin(Δλ/2);
+        return R * (2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a)));
+    }
+
+    function formatDistance(meters) {
+        return meters < 1000 ? Math.round(meters) + " m" : (meters / 1000).toFixed(2) + " km";
+    }
+
+    function updateRouteTotalDistance() {
+        let stops = busData[currentDir];
+        let totalMeters = 0;
+        for (let i = 0; i < stops.length - 1; i++) {
+            totalMeters += calculateDistance(stops[i].lat, stops[i].lng, stops[i+1].lat, stops[i+1].lng);
+        }
+        let dirText = currentDir === 'di' ? 'Chiều Đi' : 'Chiều Về';
+        document.getElementById('total-distance').innerHTML = `🛣 Tổng độ dài [${dirText}]: <b>${formatDistance(totalMeters)}</b> (${stops.length} điểm dừng)`;
+    }
+
+    function renderStops() {
+        const listEl = document.getElementById('stops-list');
+        listEl.innerHTML = '';
+        
+        markers.forEach(m => map.removeLayer(m));
+        markers = [];
+        if (routePolyline) map.removeLayer(routePolyline);
+
+        let stops = busData[currentDir];
+        updateRouteTotalDistance();
+        let keyword = document.getElementById('searchInput').value.toLowerCase().trim();
+
+        stops.forEach((stop, index) => {
+            if (keyword && !stop.name.toLowerCase().includes(keyword)) return;
+
+            let isTerminal = (index === 0 || index === stops.length - 1);
+            let marker = L.marker([stop.lat, stop.lng]).addTo(map).bindPopup(`<b>${index + 1}. ${stop.name}</b>`);
+            markers.push(marker);
+
+            let distanceText = index < stops.length - 1 ? `<div class="distance-info">⬇ Cách điểm sau: ${formatDistance(calculateDistance(stop.lat, stop.lng, stops[index+1].lat, stops[index+1].lng))}</div>` : "";
+
+            let li = document.createElement('li');
+            li.className = `stop-item ${isTerminal ? 'terminal' : ''}`;
+            li.innerHTML = `
+                <div class="stop-header"><span>#${index + 1} ${isTerminal ? '(Đầu/Cuối - Cố định)' : ''}</span></div>
+                <input type="text" value="${stop.name}" onchange="updateStopName(${index}, this.value)" placeholder="Tên điểm dừng">
+                <div class="coords">
+                    Lat: <input type="number" step="0.0001" value="${stop.lat}" onchange="updateCoord(${index}, 'lat', this.value)" style="width: 45%; display:inline;">
+                    Lng: <input type="number" step="0.0001" value="${stop.lng}" onchange="updateCoord(${index}, 'lng', this.value)" style="width: 45%; display:inline;">
+                </div>
+                ${distanceText}
+                <div class="stop-actions">
+                    <button class="info" onclick="panToMap(${stop.lat}, ${stop.lng})">Xem bản đồ</button>
+                    <button class="secondary" onclick="getGPS(${index})">Lấy GPS</button>
+                    ${!isTerminal && index > 1 ? `<button onclick="moveStop(${index}, -1)">⬆ Lên</button>` : ''}
+                    ${!isTerminal && index < stops.length - 2 ? `<button onclick="moveStop(${index}, 1)">⬇ Xuống</button>` : ''}
+                    ${!isTerminal ? `<button class="danger" onclick="deleteStop(${index})">Xóa</button>` : ''}
+                </div>
+            `;
+            listEl.appendChild(li);
+        });
+
+        let routeCoords = savedRoutes[currentDir];
+        if (!routeCoords || routeCoords.length === 0) {
+            routeCoords = stops.map(s => [s.lat, s.lng]);
+        }
+
+        if (routeCoords.length > 0) {
+            routePolyline = L.polyline(routeCoords, { color: '#0066cc', weight: 4, opacity: 0.8 }).addTo(map);
+            if (!isTracking && !keyword) {
+                map.setView([stops[0].lat, stops[0].lng], 12);
+            }
+        }
+    }
+
+    async function autoFetchRoute() {
+        let stops = busData[currentDir];
+        if (!stops || stops.length === 0) return;
+
+        // Nếu đã lưu lộ trình thực tế chuẩn trong máy thì dùng luôn (offline vẫn chạy mượt)
+        if (savedRoutes[currentDir] && savedRoutes[currentDir].length > 0) {
+            renderStops();
+            return;
+        }
+
+        // Nếu chưa có và có mạng thì gọi OSRM để vẽ bám theo đường nhựa
+        if (navigator.onLine) {
+            let coordsString = stops.map(s => `${s.lng},${s.lat}`).join(';');
+            let url = `https://router.project-osrm.org/route/v1/driving/${coordsString}?overview=full&geometries=geojson`;
+
+            try {
+                let response = await fetch(url);
+                let data = await response.json();
+                if (data.code === 'Ok') {
+                    let geom = data.routes[0].geometry.coordinates;
+                    savedRoutes[currentDir] = geom.map(coord => [coord[1], coord[0]]);
+                    localStorage.setItem('bus_163_routes_v6', JSON.stringify(savedRoutes));
+                    renderStops();
+                    return;
+                }
+            } catch (e) {}
+        }
+
+        // Dự phòng: Nối thẳng nếu không gọi được mạng và chưa có dữ liệu lưu
+        savedRoutes[currentDir] = stops.map(s => [s.lat, s.lng]);
+        renderStops();
+    }
+
+    function updateStopName(index, val) { busData[currentDir][index].name = val; }
+    
+    function updateCoord(index, type, val) { 
+        busData[currentDir][index][type] = parseFloat(val) || 0; 
+        savedRoutes[currentDir] = null; // Xóa cache đường cũ để tính lại đường mới
+        autoFetchRoute();
+    }
+
+    function panToMap(lat, lng) { map.setView([lat, lng], 16); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+
+    function addNewStop() {
+        let stops = busData[currentDir];
+        let newStop = { name: "Điểm dừng mới", lat: 20.9650, lng: 105.7500 };
+        if(stops.length >= 2) stops.splice(stops.length - 1, 0, newStop); else stops.push(newStop);
+        savedRoutes[currentDir] = null;
+        autoFetchRoute();
+    }
+
+    function deleteStop(index) {
+        if(confirm("Xóa điểm dừng này?")) { 
+            busData[currentDir].splice(index, 1); 
+            savedRoutes[currentDir] = null;
+            autoFetchRoute();
+        }
+    }
+
+    function moveStop(index, direction) {
+        let stops = busData[currentDir];
+        let targetIndex = index + direction;
+        if (targetIndex <= 0 || targetIndex >= stops.length - 1) return;
+        let temp = stops[index]; stops[index] = stops[targetIndex]; stops[targetIndex] = temp;
+        savedRoutes[currentDir] = null;
+        autoFetchRoute();
+    }
+
+    function getGPS(index) {
+        if (navigator.geolocation) {
+            navigator.geolocation.getCurrentPosition(position => {
+                busData[currentDir][index].lat = position.coords.latitude;
+                busData[currentDir][index].lng = position.coords.longitude;
+                savedRoutes[currentDir] = null;
+                autoFetchRoute();
+                alert("Đã cập nhật tọa độ GPS và làm mới lộ trình!");
+            }, () => alert("Không lấy được GPS."), { enableHighAccuracy: true });
+        }
+    }
+
+    function updateNearestStopInfo(lat, lng) {
+        let stops = busData[currentDir];
+        if (stops.length === 0) return;
+        let minDistance = Infinity, nearestStopName = "", nearestIndex = -1;
+        stops.forEach((stop, idx) => {
+            let dist = calculateDistance(lat, lng, stop.lat, stop.lng);
+            if (dist < minDistance) { minDistance = dist; nearestStopName = stop.name; nearestIndex = idx + 1; }
+        });
+        document.getElementById('status').innerHTML = `📍 Gần nhất: #${nearestIndex} - ${nearestStopName}<br>Cách bạn: <b>${formatDistance(minDistance)}</b>`;
+    }
+
+    function toggleGPSTracking() {
+        let btn = document.getElementById('gps-btn');
+        if (!isTracking) {
+            if (navigator.geolocation) {
+                isTracking = true; 
+                btn.innerText = "Tắt theo dõi GPS"; 
+                btn.style.background = "#dc3545";
+
+                let arrowIcon = L.divIcon({
+                    className: 'gps-arrow-icon',
+                    iconSize: [22, 22],
+                    iconAnchor: [11, 11]
+                });
+
+                watchId = navigator.geolocation.watchPosition(pos => {
+                    let lat = pos.coords.latitude, lng = pos.coords.longitude;
+                    
+                    if (!userMarker) {
+                        userMarker = L.marker([lat, lng], { icon: arrowIcon }).addTo(map);
+                    } else {
+                        userMarker.setLatLng([lat, lng]);
+                    }
+
+                    map.setView([lat, lng], 15);
+                    updateNearestStopInfo(lat, lng);
+                }, () => alert("Lỗi GPS"), { enableHighAccuracy: true, maximumAge: 5000 });
+            }
+        } else {
+            isTracking = false; 
+            btn.innerText = "Bật theo dõi GPS"; 
+            btn.style.background = "#17a2b8";
+            document.getElementById('status').innerText = "GPS: Đã tắt";
+            if (watchId) navigator.geolocation.clearWatch(watchId);
+            if (userMarker) { 
+                map.removeLayer(userMarker); 
+                userMarker = null; 
+            }
+        }
+    }
+
+    function saveData() {
+        localStorage.setItem('bus_163_data_v6', JSON.stringify(busData));
+        localStorage.setItem('bus_163_routes_v6', JSON.stringify(savedRoutes));
+        alert("Đã lưu lại toàn bộ dữ liệu vào thiết bị thành công!");
+    }
+
+    function exportJSONFile() {
+        let dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(busData));
+        let downloadAnchor = document.createElement('a');
+        downloadAnchor.setAttribute("href", dataStr);
+        downloadAnchor.setAttribute("download", "tuyen_163_backup.json");
+        document.body.appendChild(downloadAnchor);
+        downloadAnchor.click();
+        downloadAnchor.remove();
+    }
+
+    function importJSONFile(event) {
+        let file = event.target.files[0];
+        if (!file) return;
+        let reader = new FileReader();
+        reader.onload = function(e) {
+            try {
+                let importedData = JSON.parse(e.target.result);
+                if (importedData && importedData.di && importedData.ve) {
+                    busData = importedData;
+                    localStorage.setItem('bus_163_data_v6', JSON.stringify(busData));
+                    
+                    savedRoutes = { di: null, ve: null };
+                    localStorage.removeItem('bus_163_routes_v6');
+                    
+                    autoFetchRoute();
+                    alert("Đã nhập dữ liệu thành công từ file dự phòng!");
+                } else {
+                    alert("File JSON không đúng định dạng dữ liệu tuyến 163!");
+                }
+            } catch (err) {
+                alert("Lỗi đọc file JSON!");
+            }
+        };
+        reader.readAsText(file);
+    }
+
+    // Tải ngầm bản đồ tuyến 163
+    function getTileCoord(lat, lon, zoom) {
+        let latRad = lat * Math.PI / 180;
+        let n = Math.pow(2, zoom);
+        let x = Math.floor((lon + 180) / 360 * n);
+        let y = Math.floor((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2 * n);
+        return { x, y };
+    }
+
+    async function preloadRouteMapTiles() {
+        if (!navigator.onLine || !('caches' in window)) return;
+        
+        let stops = [...busData.di, ...busData.ve];
+        let zoomLevels = [12, 13, 14, 15]; 
+        let urlsToFetch = new Set();
+
+        stops.forEach(stop => {
+            zoomLevels.forEach(zoom => {
+                let center = getTileCoord(stop.lat, stop.lng, zoom);
+                for (let dx = -1; dx <= 1; dx++) {
+                    for (let dy = -1; dy <= 1; dy++) {
+                        let tileUrl = `https://a.tile.openstreetmap.org/${zoom}/${center.x + dx}/${center.y + dy}.png`;
+                        urlsToFetch.add(tileUrl);
+                    }
+                }
+            });
+        });
+
+        const cache = await caches.open('bus-163-v7');
+        for (let url of urlsToFetch) {
+            try {
+                let match = await cache.match(url);
+                if (!match) {
+                    await cache.add(url);
+                }
+            } catch (e) {}
+        }
+    }
+
+    window.onload = () => {
+        initMap();
+        autoFetchRoute();
+        setTimeout(preloadRouteMapTiles, 2000);
+
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.register('./sw.js')
+                .then(() => console.log('Service Worker đã sẵn sàng hoạt động ngoại tuyến!'))
+                .catch(error => console.error('Lỗi đăng ký Service Worker:', error));
+        }
+    };
+</script>
+
+</body>
+</html>
